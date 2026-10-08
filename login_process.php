@@ -1,23 +1,8 @@
 <?php
+
 session_start();
 
-$host = "127.0.0.1";
-$dbname = "funeral_support_system";
-$dbuser = "root";
-$dbpass = "";
-
-try {
-    $pdo = new PDO(
-        "mysql:host=" . $host . ";dbname=" . $dbname . ";charset=utf8mb4",
-        $dbuser,
-        $dbpass
-    );
-
-    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-
-} catch (PDOException $e) {
-    die("Database error: " . $e->getMessage());
-}
+require_once "db.php";
 
 if ($_SERVER["REQUEST_METHOD"] !== "POST") {
     header("Location: login.php");
@@ -25,88 +10,81 @@ if ($_SERVER["REQUEST_METHOD"] !== "POST") {
 }
 
 $email = trim($_POST["email"] ?? "");
-$userPassword = trim($_POST["password"] ?? "");
+$password = $_POST["password"] ?? "";
 
-if ($email === "" || $userPassword === "") {
-    die("Please enter email and password.");
+if ($email === "" || $password === "") {
+    header("Location: login.php?error=Please%20enter%20email%20and%20password");
+    exit;
 }
 
-try {
+$stmt = $conn->prepare(
+    "SELECT user_id, full_name, email, password, role, status
+     FROM users
+     WHERE LOWER(TRIM(email)) = LOWER(?)
+     LIMIT 1"
+);
 
-    $sql = "SELECT user_id, full_name, email, phone, password, role, status
-            FROM users
-            WHERE email = ?
-            LIMIT 1";
+if (!$stmt) {
+    die("Database Error: " . $conn->error);
+}
 
-    $stmt = $pdo->prepare($sql);
-    $stmt->execute([$email]);
+$stmt->bind_param("s", $email);
+$stmt->execute();
 
-    $user = $stmt->fetch(PDO::FETCH_ASSOC);
+$result = $stmt->get_result();
 
-    if (!$user) {
-        die("Invalid email or password.");
-    }
+if (!$result || $result->num_rows !== 1) {
+    header("Location: login.php?error=Invalid%20email%20or%20password");
+    exit;
+}
 
-    if (strtolower(trim($user["status"])) !== "active") {
-        die("Your account is not active.");
-    }
+$user = $result->fetch_assoc();
 
-    $passwordCorrect = false;
+$stmt->close();
 
-    /*
-     * Current database uses plain-text password.
-     * Example: 12345
-     */
-    if ($userPassword === $user["password"]) {
-        $passwordCorrect = true;
-    }
+if (strtolower(trim($user["status"])) !== "active") {
+    header("Location: login.php?error=Account%20is%20inactive");
+    exit;
+}
 
-    /*
-     * Also support hashed passwords if you change them later.
-     */
-    if (!$passwordCorrect) {
-        if (password_verify($userPassword, $user["password"])) {
-            $passwordCorrect = true;
-        }
-    }
+if (!password_verify($password, $user["password"])) {
+    header("Location: login.php?error=Invalid%20email%20or%20password");
+    exit;
+}
 
-    if (!$passwordCorrect) {
-        die("Invalid email or password.");
-    }
+session_regenerate_id(true);
 
-    session_regenerate_id(true);
+$_SESSION["user_id"] = (int)$user["user_id"];
+$_SESSION["full_name"] = $user["full_name"];
+$_SESSION["email"] = $user["email"];
+$_SESSION["role"] = $user["role"];
 
-    $_SESSION["logged_in"] = true;
-    $_SESSION["user_id"] = $user["user_id"];
-    $_SESSION["full_name"] = $user["full_name"];
-    $_SESSION["email"] = $user["email"];
-    $_SESSION["phone"] = $user["phone"];
-    $_SESSION["role"] = $user["role"];
-    $_SESSION["status"] = $user["status"];
+$role = strtolower(trim($user["role"]));
 
-    if (strtolower(trim($user["role"])) === "administrator") {
+switch ($role) {
 
+    case "administrator":
         header("Location: admin/dashboard.php");
         exit;
 
-    } elseif (strtolower(trim($user["role"])) === "treasurer") {
-
+    case "treasurer":
         header("Location: treasurer/dashboard.php");
         exit;
 
-    } elseif (strtolower(trim($user["role"])) === "member") {
-
+    case "member":
         header("Location: member/dashboard.php");
         exit;
 
-    } else {
-
-        header("Location: dashboard.php");
+    case "beneficiary family representative":
+        header("Location: beneficiary/dashboard.php");
         exit;
-    }
 
-} catch (PDOException $e) {
+    default:
+        session_unset();
+        session_destroy();
 
-    die("Database error: " . $e->getMessage());
+        header("Location: login.php?error=Unknown%20user%20role");
+        exit;
 }
+
 ?>
